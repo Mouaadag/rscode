@@ -338,9 +338,9 @@ fn remove_trailing_separator(path: &str) -> &str {
 }
 
 /// extensionEnablementService.ts `_isDisabledByWorkspaceTrust` in an untrusted window: an extension inside the
-/// workspace, or one whose `getExtensionUntrustedWorkspaceSupportType` is `false`. `configured` is the
-/// `extensions.supportUntrustedWorkspaces` setting; the product overrides none. `filterEnabledExtensions` never
-/// disables an extension under development.
+/// workspace other than the app's own built-ins, or one whose `getExtensionUntrustedWorkspaceSupportType` is `false`.
+/// `configured` is the `extensions.supportUntrustedWorkspaces` setting; the product overrides none.
+/// `filterEnabledExtensions` never disables an extension under development.
 pub fn disabled_when_untrusted(extension: &ScannedExtension, workspace: Option<&Workspace>, configured: &Value) -> bool {
     if extension.description["isUnderDevelopment"] == true {
         return false;
