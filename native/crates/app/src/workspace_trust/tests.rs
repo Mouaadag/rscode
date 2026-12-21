@@ -175,7 +175,8 @@ fn an_extension_under_development_is_never_disabled_by_trust() {
 }
 
 /// Run from the checkout, the app's own extensions are in `upstream/extensions`: opening the checkout untrusted must
-/// keep them, the default color theme among them. One the user installed, or one that needs trust, is still disabled.
+/// keep those without code, the default color theme among them. One with code, or one the user installed, is still
+/// disabled.
 #[test]
 fn a_builtin_extension_inside_an_untrusted_folder_is_not_disabled_by_its_location() {
     let workspace = Workspace::folder(PathBuf::from("/Folder"));
@@ -185,6 +186,10 @@ fn a_builtin_extension_inside_an_untrusted_folder_is_not_disabled_by_its_locatio
     };
     assert!(!disabled(json!({ "isBuiltin": true })));
     assert!(disabled(json!({ "isBuiltin": true, "main": "./extension.js" })));
+    // Its own manifest does not speak for code inside the untrusted folder.
+    let supported = json!({ "untrustedWorkspaces": { "supported": true } });
+    assert!(disabled(json!({ "isBuiltin": true, "main": "./extension.js", "capabilities": supported })));
+    assert!(disabled(json!({ "isBuiltin": true, "browser": "./extension.js", "capabilities": supported })));
     assert!(disabled(json!({ "isBuiltin": false })));
     assert!(disabled(json!({ "isBuiltin": true, "isUserBuiltin": true })));
 }

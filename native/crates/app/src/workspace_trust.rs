@@ -338,22 +338,25 @@ fn remove_trailing_separator(path: &str) -> &str {
 }
 
 /// extensionEnablementService.ts `_isDisabledByWorkspaceTrust` in an untrusted window: an extension inside the
-/// workspace other than the app's own built-ins, or one whose `getExtensionUntrustedWorkspaceSupportType` is `false`.
+/// workspace other than the app's own built-ins without code, or one whose
+/// `getExtensionUntrustedWorkspaceSupportType` is `false`.
 /// `configured` is the `extensions.supportUntrustedWorkspaces` setting; the product overrides none.
 /// `filterEnabledExtensions` never disables an extension under development.
 pub fn disabled_when_untrusted(extension: &ScannedExtension, workspace: Option<&Workspace>, configured: &Value) -> bool {
     if extension.description["isUnderDevelopment"] == true {
         return false;
     }
+    let manifest = &extension.description;
+    let declarative = manifest["main"].is_null() && manifest["browser"].is_null();
     // `isInsideWorkspace(extension.location)` compares URIs: a local extension is inside `file` folders only.
-    // Upstream counts the app's own extensions too. The port does not: run from the checkout they are in
-    // `upstream/extensions`, and opening the checkout untrusted left no default color theme to start with.
-    let system = extension.description["isBuiltin"] == true && extension.description["isUserBuiltin"] != true;
-    if !system && workspace.is_some_and(|workspace| workspace.folders.iter().any(|folder| folder.holds_file(&extension.location))) {
+    // Upstream counts the app's own extensions too. The port keeps those without code: run from the checkout they
+    // are in `upstream/extensions`, and opening the checkout untrusted left no default color theme to start with.
+    // One with code stays disabled: its manifest is a file of the untrusted folder and cannot vouch for itself.
+    let system = manifest["isBuiltin"] == true && manifest["isUserBuiltin"] != true;
+    if !(system && declarative) && workspace.is_some_and(|workspace| workspace.folders.iter().any(|folder| folder.holds_file(&extension.location))) {
         return true;
     }
-    let manifest = &extension.description;
-    if manifest["main"].is_null() && manifest["browser"].is_null() {
+    if declarative {
         return false;
     }
     let configured = configured.as_object().into_iter().flatten().find(|(id, _)| id.eq_ignore_ascii_case(&extension.id)).map(|(_, value)| value);
