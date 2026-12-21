@@ -711,6 +711,10 @@ fn prepare_window(request: WindowRequest, cx: &mut App) -> anyhow::Result<(Prepa
             extensions.retain(|extension| !disabled.contains(&extension.id));
             exthost::zed_manifest::resolve_language_ids(&mut extensions, &[]);
             settings = load_settings(&extensions);
+            // The settings loaded anew are a trusted window's: an untrusted one keeps its restricted settings out.
+            if !workspace_trust.is_trusted() {
+                settings.update_workspace_trust(false);
+            }
         }
     }
     let theme = match flag_value("--theme") {
@@ -1201,6 +1205,9 @@ fn no_color_theme_extension_starts_on_the_unloaded_theme() {
 fn no_icon_theme_extension_leaves_the_files_without_icons() {
     let settings = Settings::load(Registry::with_extensions(&[]), PathBuf::from("/nonexistent/User"), None);
     assert!(settings_file_icons(&[], &settings).unwrap().is_none());
+    // `load` skips a contribution without a path: such a default theme is not contributed either.
+    let pathless = ScannedExtension { id: "port.tests".into(), location: PathBuf::from("/Extensions/tests"), description: json!({ "contributes": { "iconThemes": [{ "id": file_icons::DEFAULT_ICON_THEME }] } }).into() };
+    assert!(settings_file_icons(&[pathless], &settings).unwrap().is_none());
 }
 
 /// windowsMainService.ts `getPathsToOpen` at startup: the last session's windows open for a start without paths, and

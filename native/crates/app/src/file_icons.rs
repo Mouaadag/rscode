@@ -86,9 +86,10 @@ pub struct FolderIcon<'a> {
 }
 
 impl FileIconTheme {
-    /// `ThemeRegistry.findThemeById`: whether an extension contributes the icon theme `id`.
+    /// `ThemeRegistry.findThemeById`: whether an extension contributes the icon theme `id` with a path, as `load`
+    /// takes it.
     pub fn is_contributed(extensions: &[ScannedExtension], id: &str) -> bool {
-        extensions.iter().any(|extension| extension.description["contributes"]["iconThemes"].as_array().is_some_and(|themes| themes.iter().any(|theme| theme["id"] == id)))
+        extensions.iter().any(|extension| extension.description["contributes"]["iconThemes"].as_array().is_some_and(|themes| themes.iter().any(|theme| theme["id"] == id && theme["path"].is_string())))
     }
 
     pub fn load(extensions: &[ScannedExtension], id: &str) -> anyhow::Result<Self> {

@@ -179,6 +179,73 @@ fn the_file_icon_theme_picker_previews_writes_and_restores(cx: &mut TestAppConte
     assert_eq!(serde_json::from_str::<Value>(&user_settings().unwrap()).unwrap(), json!({ "workbench.iconTheme": null }));
 }
 
+/// With no extension that contributes the settings' theme or the default one the window shows the unloaded theme
+/// (`theme.rs` `unloaded_theme`). Escape gives it back after a preview, as `selectTheme(currentTheme, true)` passes
+/// the theme itself, and `workbench.colorTheme` keeps what the user wrote.
+#[gpui::test]
+fn escape_restores_the_unloaded_theme_and_keeps_the_configured_one(cx: &mut TestAppContext) {
+    let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+    let extensions = vec![scan_extension(&app_root.join("extensions/theme-monokai"), true).unwrap()];
+    let theme = crate::theme::unloaded_theme(crate::theme::ThemeKind::Dark, Default::default(), &extensions);
+    let dir = std::env::temp_dir().join(format!("code-gpui-unloaded-theme-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("User")).unwrap();
+    let configured = json!({ "workbench.colorTheme": "Missing Theme" });
+    std::fs::write(dir.join("User/settings.json"), configured.to_string()).unwrap();
+    let settings = Arc::new(Mutex::new(Settings::load(Registry::with_extensions(&[]), dir.join("User"), None)));
+    let (workbench, cx) = cx.add_window_view(|_, cx| {
+        let mut workbench = Workbench::new(theme, app_root.clone(), None, Languages::new(&[]), settings.clone(), HostSync::new(std::sync::mpsc::channel().0), cx);
+        workbench.load_keybindings(crate::keybindings::default_keybindings(&[]), dir.join("User/keybindings.json"));
+        workbench.color_themes = color_themes(&extensions).unwrap();
+        workbench
+    });
+    cx.run_until_parked();
+    let theme_id = |cx: &mut gpui::VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.theme.settings_id.clone());
+    let user_settings = || serde_json::from_str::<Value>(&std::fs::read_to_string(dir.join("User/settings.json")).unwrap()).unwrap();
+    let open = crate::keybindings::primary_keys("secondary-k secondary-t");
+
+    cx.simulate_keystrokes(&open);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(theme_id(cx), "__vs-dark");
+    assert_eq!(user_settings(), configured, "Escape writes no settings id of the unloaded theme");
+
+    cx.simulate_keystrokes(&open);
+    cx.simulate_input("monokai");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.run_until_parked();
+    assert_eq!(theme_id(cx), "Monokai");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(theme_id(cx), "__vs-dark", "the unloaded theme is back");
+    assert_eq!(user_settings(), configured);
+}
+
+/// A file icon theme the settings name and no extension contributes leaves the files without icons: Escape in the
+/// picker keeps `workbench.iconTheme` as the user wrote it.
+#[gpui::test]
+fn escape_in_the_file_icon_theme_picker_keeps_an_unavailable_configured_theme(cx: &mut TestAppContext) {
+    let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
+    let extensions = vec![scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap()];
+    let theme = load_theme(&extensions, "Dark 2026").unwrap();
+    let dir = std::env::temp_dir().join(format!("code-gpui-unavailable-icon-theme-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("User")).unwrap();
+    let configured = json!({ "workbench.iconTheme": "my-icons" });
+    std::fs::write(dir.join("User/settings.json"), configured.to_string()).unwrap();
+    let settings = Arc::new(Mutex::new(Settings::load(Registry::with_extensions(&[]), dir.join("User"), None)));
+    let (workbench, cx) = cx.add_window_view(|_, cx| {
+        let mut workbench = Workbench::new(theme, app_root.clone(), None, Languages::new(&[]), settings.clone(), HostSync::new(std::sync::mpsc::channel().0), cx);
+        workbench.load_keybindings(crate::keybindings::default_keybindings(&[]), dir.join("User/keybindings.json"));
+        workbench.file_icons = None;
+        workbench.extensions = extensions.clone();
+        workbench
+    });
+    cx.run_until_parked();
+    workbench.update_in(cx, |workbench, window, cx| drop(workbench.execute_command("workbench.action.selectIconTheme", Vec::new(), window, cx)));
+    cx.simulate_keystrokes("escape");
+    assert!(workbench.read_with(cx, |workbench, _| workbench.file_icons.is_none()));
+    assert_eq!(serde_json::from_str::<Value>(&std::fs::read_to_string(dir.join("User/settings.json")).unwrap()).unwrap(), configured);
+}
+
 /// themes.contribution.ts `SelectProductIconThemeCommandId`: Default and the installed product icon themes; the
 /// accepted theme is written to `workbench.productIconTheme` and draws its glyphs.
 #[gpui::test]
