@@ -602,7 +602,7 @@ pub(crate) fn open_window(request: WindowRequest, cx: &mut App) -> anyhow::Resul
     }
     let theme = match flag_value("--theme") {
         Some(theme_id) => load_theme(&extensions, &theme_id)?,
-        None => settings_theme(&extensions, &settings, cx)?,
+        None => settings_theme(&extensions, &settings, workbench::themes::host_color_scheme(cx)),
     };
     let file_icons = settings_file_icons(&extensions, &settings)?;
     let color_themes = theme::color_themes(&extensions)?;
@@ -862,15 +862,30 @@ fn save_screenshot(_window: &Window, _path: &std::path::Path) -> anyhow::Result<
     anyhow::bail!("built without the screenshot feature: cargo gc build --features screenshot")
 }
 
-/// The color theme setting for the host scheme (`getColorThemeSettingId`); a theme no extension contributes falls back to the default, as ThemeService does.
-fn settings_theme(extensions: &[ScannedExtension], settings: &Settings, cx: &App) -> anyhow::Result<theme::Theme> {
-    let key = workbench::themes::color_theme_setting_id(settings, workbench::themes::host_color_scheme(cx));
+/// The color theme setting for the host scheme (`getColorThemeSettingId`); a theme no extension contributes falls
+/// back to the default, as ThemeService does, and without the default to `theme::unloaded_theme`.
+fn settings_theme(extensions: &[ScannedExtension], settings: &Settings, host: workbench::themes::HostColorScheme) -> theme::Theme {
+    use workbench::themes::{DEFAULT_DARK, DEFAULT_LIGHT};
+    let key = workbench::themes::color_theme_setting_id(settings, host);
     let id = settings.get_value(Some(key), &Overrides::default());
-    if let Some(theme) = id.as_ref().and_then(|id| id.as_str()).and_then(|id| load_theme(extensions, id).ok()) {
-        return Ok(theme);
+    let id = id.as_ref().and_then(|id| id.as_str());
+    if let Some(theme) = id.and_then(|id| load_theme(extensions, id).ok()) {
+        return theme;
     }
-    let default = &settings.registry.property(key).expect("the color theme settings are registered").default;
-    load_theme(extensions, default.as_str().expect("the default theme is a settings id"))
+    let default = settings.registry.property(key).expect("the color theme settings are registered").default.as_str().expect("the default theme is a settings id");
+    match load_theme(extensions, default) {
+        Ok(theme) => return theme,
+        Err(error) => eprintln!("loading the color theme: {error:#}"),
+    }
+    // The constructor's theme, which stays while no extension contributes the settings' one or the default: the
+    // preferred color scheme's (dark without one), with the initial colors of the default theme the settings name.
+    let kind = workbench::themes::preferred_color_scheme(settings, host).unwrap_or(theme::ThemeKind::Dark);
+    let colors = match id.unwrap_or(default) {
+        DEFAULT_LIGHT => theme::initial_colors(true),
+        DEFAULT_DARK => theme::initial_colors(false),
+        _ => Default::default(),
+    };
+    theme::unloaded_theme(kind, colors, extensions)
 }
 
 /// workbenchThemeService.ts `initializeFileIconTheme`: `null` is the built-in "no icons" theme, an unknown id the default.
@@ -881,8 +896,12 @@ fn settings_file_icons(extensions: &[ScannedExtension], settings: &Settings) -> 
         Some(serde_json::Value::String(id)) => id,
         _ => file_icons::DEFAULT_ICON_THEME.to_string(),
     };
-    let theme = file_icons::FileIconTheme::load(extensions, &id).or_else(|_| file_icons::FileIconTheme::load(extensions, file_icons::DEFAULT_ICON_THEME))?;
-    Ok(Some(theme))
+    match file_icons::FileIconTheme::load(extensions, &id).or_else(|_| file_icons::FileIconTheme::load(extensions, file_icons::DEFAULT_ICON_THEME)) {
+        Ok(theme) => Ok(Some(theme)),
+        // `setFileIconTheme`: without the default theme either, `FileIconThemeData.noIconTheme`.
+        Err(_) if !file_icons::FileIconTheme::is_contributed(extensions, file_icons::DEFAULT_ICON_THEME) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]
@@ -917,6 +936,39 @@ fn icon_theme_follows_workbench_icon_theme() {
     assert!(!icons_with(r#"{ "workbench.iconTheme": null }"#));
     assert!(icons_with(r#"{ "workbench.iconTheme": "no-such-theme" }"#));
     std::fs::remove_dir_all(&user_home).unwrap();
+}
+
+/// workbenchThemeService.ts constructor: with no extension that contributes a color theme the workbench keeps
+/// `createUnloadedThemeForThemeType`: dark, or the host's scheme when a setting follows it, with the initial colors
+/// of the default theme the settings name.
+#[test]
+fn no_color_theme_extension_starts_on_the_unloaded_theme() {
+    use theme::ThemeKind;
+    use workbench::themes::HostColorScheme;
+    let user_home = std::env::temp_dir().join(format!("code-gpui-{}", test_name()));
+    std::fs::create_dir_all(&user_home).unwrap();
+    let theme_with = |settings_json: &str, host: HostColorScheme| {
+        std::fs::write(user_home.join("settings.json"), settings_json).unwrap();
+        settings_theme(&[], &Settings::load(Registry::with_extensions(&[]), user_home.clone(), None), host)
+    };
+    let background = |theme: &theme::Theme| theme.color("editor.background");
+    let dark = theme_with("{}", HostColorScheme::default());
+    assert_eq!((dark.kind, dark.settings_id.as_str()), (ThemeKind::Dark, "__vs-dark"));
+    assert_eq!(background(&dark), theme::initial_colors(false).get("editor.background").copied());
+    let light = theme_with(r#"{ "window.autoDetectColorScheme": true }"#, HostColorScheme::default());
+    assert_eq!((light.kind, light.settings_id.as_str()), (ThemeKind::Light, "__vs"));
+    assert_eq!(background(&light), theme::initial_colors(true).get("editor.background").copied());
+    let other = theme_with(r#"{ "workbench.colorTheme": "Monokai" }"#, HostColorScheme::default());
+    assert_eq!((other.kind, other.defines("editor.background")), (ThemeKind::Dark, false));
+    std::fs::remove_dir_all(&user_home).unwrap();
+}
+
+/// workbenchThemeService.ts `setFileIconTheme`: with no extension that contributes the theme or the default one,
+/// `FileIconThemeData.noIconTheme`.
+#[test]
+fn no_icon_theme_extension_leaves_the_files_without_icons() {
+    let settings = Settings::load(Registry::with_extensions(&[]), PathBuf::from("/nonexistent/User"), None);
+    assert!(settings_file_icons(&[], &settings).unwrap().is_none());
 }
 
 /// windowsMainService.ts `getPathsToOpen` at startup: the last session's windows open for a start without paths, and

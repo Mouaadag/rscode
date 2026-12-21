@@ -21,8 +21,8 @@ const COLOR_THEME_SETTING: &str = "workbench.colorTheme";
 const ICON_THEME_SETTING: &str = "workbench.iconTheme";
 const PRODUCT_ICON_THEME_SETTING: &str = "workbench.productIconTheme";
 /// `ThemeSettingDefaults.COLOR_THEME_DARK` and `COLOR_THEME_LIGHT`: pinned first in their group.
-const DEFAULT_DARK: &str = "Dark 2026";
-const DEFAULT_LIGHT: &str = "Light 2026";
+pub(crate) const DEFAULT_DARK: &str = "Dark 2026";
+pub(crate) const DEFAULT_LIGHT: &str = "Light 2026";
 /// `selectTheme`: a theme is previewed once the focus rested on it this long.
 const PREVIEW_DELAY: Duration = Duration::from_millis(200);
 
@@ -72,6 +72,16 @@ pub fn color_theme_setting_id(settings: &Settings, host: HostColorScheme) -> &'s
         return if host.dark { "workbench.preferredDarkColorTheme" } else { "workbench.preferredLightColorTheme" };
     }
     COLOR_THEME_SETTING
+}
+
+/// themeConfiguration.ts `getPreferredColorScheme`: the host's scheme, when a setting follows it.
+pub fn preferred_color_scheme(settings: &Settings, host: HostColorScheme) -> Option<crate::theme::ThemeKind> {
+    use crate::theme::ThemeKind;
+    let enabled = |key| settings.get_value(Some(key), &Default::default()) == Some(json!(true));
+    if enabled("window.autoDetectHighContrast") && host.high_contrast {
+        return Some(if host.dark { ThemeKind::HighContrastDark } else { ThemeKind::HighContrastLight });
+    }
+    enabled("window.autoDetectColorScheme").then_some(if host.dark { ThemeKind::Dark } else { ThemeKind::Light })
 }
 
 /// `ThemeSettingTarget`: `Preview` shows the theme without writing `workbench.colorTheme`.

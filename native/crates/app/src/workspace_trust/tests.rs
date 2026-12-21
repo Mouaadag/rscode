@@ -174,24 +174,17 @@ fn an_extension_under_development_is_never_disabled_by_trust() {
     assert!(!super::disabled_when_untrusted(&extension(json!({ "main": "./extension.js", "isUnderDevelopment": true })), Some(&workspace), &Value::Null));
 }
 
-/// Run from the checkout, the app's own extensions are in `upstream/extensions`: opening the checkout untrusted must
-/// keep those without code, the default color theme among them. One with code, or one the user installed, is still
-/// disabled.
+/// `_isDisabledByWorkspaceTrust` asks `isInsideWorkspace` of every extension, the app's own included: run from the
+/// checkout they are in `upstream/extensions`, and the untrusted checkout starts without them, its color theme too.
 #[test]
-fn a_builtin_extension_inside_an_untrusted_folder_is_not_disabled_by_its_location() {
+fn a_builtin_extension_inside_an_untrusted_folder_is_disabled_by_its_location() {
     let workspace = Workspace::folder(PathBuf::from("/Folder"));
-    let disabled = |description: Value| {
-        let extension = exthost::scan::ScannedExtension { id: "port.tests".into(), location: PathBuf::from("/Folder/upstream/extensions/tests"), description: description.into() };
+    let disabled = |location: &str, description: Value| {
+        let extension = exthost::scan::ScannedExtension { id: "port.tests".into(), location: PathBuf::from(location), description: description.into() };
         super::disabled_when_untrusted(&extension, Some(&workspace), &Value::Null)
     };
-    assert!(!disabled(json!({ "isBuiltin": true })));
-    assert!(disabled(json!({ "isBuiltin": true, "main": "./extension.js" })));
-    // Its own manifest does not speak for code inside the untrusted folder.
-    let supported = json!({ "untrustedWorkspaces": { "supported": true } });
-    assert!(disabled(json!({ "isBuiltin": true, "main": "./extension.js", "capabilities": supported })));
-    assert!(disabled(json!({ "isBuiltin": true, "browser": "./extension.js", "capabilities": supported })));
-    assert!(disabled(json!({ "isBuiltin": false })));
-    assert!(disabled(json!({ "isBuiltin": true, "isUserBuiltin": true })));
+    assert!(disabled("/Folder/upstream/extensions/theme", json!({ "isBuiltin": true })));
+    assert!(!disabled("/App/extensions/theme", json!({ "isBuiltin": true })));
 }
 
 fn other(uri: &str) -> TrustUri {
