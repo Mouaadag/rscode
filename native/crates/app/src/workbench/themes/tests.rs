@@ -179,15 +179,13 @@ fn the_file_icon_theme_picker_previews_writes_and_restores(cx: &mut TestAppConte
     assert_eq!(serde_json::from_str::<Value>(&user_settings().unwrap()).unwrap(), json!({ "workbench.iconTheme": null }));
 }
 
-/// With no extension that contributes the settings' theme or the default one the window shows the unloaded theme
-/// (`theme.rs` `unloaded_theme`). Escape gives it back after a preview, as `selectTheme(currentTheme, true)` passes
-/// the theme itself, and `workbench.colorTheme` keeps what the user wrote.
-#[gpui::test]
-fn escape_restores_the_unloaded_theme_and_keeps_the_configured_one(cx: &mut TestAppContext) {
+/// A window on the unloaded theme (`theme.rs` `unloaded_theme`): the settings name a theme no extension contributes,
+/// and Monokai is the one theme to pick. Returns the user data folder and the settings as the user wrote them.
+fn unloaded_theme_workbench<'a>(cx: &'a mut TestAppContext, name: &str) -> (gpui::Entity<Workbench>, &'a mut gpui::VisualTestContext, std::path::PathBuf, Value) {
     let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
     let extensions = vec![scan_extension(&app_root.join("extensions/theme-monokai"), true).unwrap()];
     let theme = crate::theme::unloaded_theme(crate::theme::ThemeKind::Dark, Default::default(), &extensions);
-    let dir = std::env::temp_dir().join(format!("code-gpui-unloaded-theme-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("code-gpui-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("User")).unwrap();
     let configured = json!({ "workbench.colorTheme": "Missing Theme" });
@@ -200,6 +198,15 @@ fn escape_restores_the_unloaded_theme_and_keeps_the_configured_one(cx: &mut Test
         workbench
     });
     cx.run_until_parked();
+    (workbench, cx, dir, configured)
+}
+
+/// With no extension that contributes the settings' theme or the default one the window shows the unloaded theme.
+/// Escape gives it back after a preview, as `selectTheme(currentTheme, true)` passes the theme itself, and
+/// `workbench.colorTheme` keeps what the user wrote.
+#[gpui::test]
+fn escape_restores_the_unloaded_theme_and_keeps_the_configured_one(cx: &mut TestAppContext) {
+    let (workbench, cx, dir, configured) = unloaded_theme_workbench(cx, "unloaded-theme");
     let theme_id = |cx: &mut gpui::VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.theme.settings_id.clone());
     let user_settings = || serde_json::from_str::<Value>(&std::fs::read_to_string(dir.join("User/settings.json")).unwrap()).unwrap();
     let open = crate::keybindings::primary_keys("secondary-k secondary-t");
@@ -217,6 +224,27 @@ fn escape_restores_the_unloaded_theme_and_keeps_the_configured_one(cx: &mut Test
     cx.simulate_keystrokes("escape");
     assert_eq!(theme_id(cx), "__vs-dark", "the unloaded theme is back");
     assert_eq!(user_settings(), configured);
+}
+
+/// themes.contribution.ts `onDidChangeActive`: `selectTheme(themes[0]?.theme, false)` previews the current theme when
+/// the filter leaves no item, the unloaded theme too.
+#[gpui::test]
+fn a_filter_without_a_match_previews_the_unloaded_theme_again(cx: &mut TestAppContext) {
+    let (workbench, cx, dir, configured) = unloaded_theme_workbench(cx, "unloaded-theme-filter");
+    let theme_id = |cx: &mut gpui::VisualTestContext| workbench.read_with(cx, |workbench, _| workbench.theme.settings_id.clone());
+    let preview = |cx: &mut gpui::VisualTestContext, text: &str| {
+        cx.simulate_input(text);
+        cx.executor().advance_clock(Duration::from_millis(200));
+        cx.run_until_parked();
+    };
+
+    cx.simulate_keystrokes(&crate::keybindings::primary_keys("secondary-k secondary-t"));
+    preview(cx, "monokai");
+    assert_eq!(theme_id(cx), "Monokai");
+    preview(cx, " no such theme");
+    assert!(workbench.read_with(cx, |workbench, _| workbench.quick_inputs.current().unwrap().active_handles().is_empty()));
+    assert_eq!(theme_id(cx), "__vs-dark");
+    assert_eq!(serde_json::from_str::<Value>(&std::fs::read_to_string(dir.join("User/settings.json")).unwrap()).unwrap(), configured);
 }
 
 /// A file icon theme the settings name and no extension contributes leaves the files without icons: Escape in the

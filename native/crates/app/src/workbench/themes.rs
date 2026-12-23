@@ -291,10 +291,16 @@ impl Workbench {
         let theme_type = picker.theme_type;
         match event {
             Event::ChangeActive(handles) => {
-                let theme = handles.first().map_or_else(|| picker.current.clone(), |handle| picker.picks[*handle as usize].clone());
+                // `selectTheme(themes[0]?.theme, false)`: without an active item the preview is the current theme.
+                let theme = handles.first().map(|handle| picker.picks[*handle as usize].clone());
+                let current = picker.current.clone();
+                let unloaded = if theme.is_none() { picker.unloaded.clone() } else { None };
                 let preview = cx.spawn_in(window, async move |workbench, cx| {
                     cx.background_executor().timer(PREVIEW_DELAY).await;
-                    let _ = workbench.update(cx, |workbench, cx| workbench.set_theme(theme_type, &theme, SettingTarget::Preview, cx));
+                    let _ = workbench.update(cx, |workbench, cx| match theme {
+                        Some(theme) => workbench.set_theme(theme_type, &theme, SettingTarget::Preview, cx),
+                        None => workbench.preview_current_theme(theme_type, &current, unloaded, cx),
+                    });
                 });
                 if let Some(Owner::ColorThemes(picker)) = self.quick_inputs.owner_mut(id) {
                     picker.preview = Some(preview);
@@ -340,11 +346,10 @@ impl Workbench {
                 self.quick_inputs.remove(id);
                 // Upstream restores with `selectTheme(currentTheme, true)`, which also writes the theme's settings id.
                 // Where the theme shown is not the configured one (a fallback, the unloaded theme's `__vs-dark`), that
-                // would replace the user's setting: the port restores as a preview.
-                match restore {
-                    Some((_, Some(theme))) if self.theme.settings_id != theme.settings_id => self.apply_color_theme(theme, cx),
-                    Some((_, Some(_))) | None => {}
-                    Some((theme, None)) => self.set_theme(theme_type, &theme, SettingTarget::Preview, cx),
+                // would replace the user's setting: the port restores as a preview. As upstream's, the theme restored
+                // is the one the picker opened on, also when the host's color scheme changed meanwhile.
+                if let Some((current, unloaded)) = restore {
+                    self.preview_current_theme(theme_type, &current, unloaded, cx);
                 }
             }
             Event::ChangeValue(_) | Event::ChangeSelection(_) | Event::Custom => {}
@@ -369,6 +374,15 @@ impl Workbench {
     /// The current color theme when no extension contributes it: `theme.rs` `unloaded_theme`.
     fn unloaded_color_theme(&self) -> Option<crate::theme::Theme> {
         (!self.color_themes.iter().any(|entry| entry.settings_id == self.theme.settings_id)).then(|| self.theme.clone())
+    }
+
+    /// The theme a picker opened on, as a preview: `current` by its id, or `unloaded`, the theme itself.
+    fn preview_current_theme(&mut self, theme_type: ThemeType, current: &str, unloaded: Option<crate::theme::Theme>, cx: &mut Context<Self>) {
+        match unloaded {
+            Some(theme) if self.theme.settings_id != theme.settings_id => self.apply_color_theme(theme, cx),
+            Some(_) => {}
+            None => self.set_theme(theme_type, current, SettingTarget::Preview, cx),
+        }
     }
 
     /// `applyTheme`: `theme` becomes the current one, with the settings' customizations, and the host hears of it.
